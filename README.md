@@ -6,7 +6,7 @@ Live URL: to be added after the first production deployment.
 
 ## Local setup
 
-Requirements: Node.js 20.9+ and a MongoDB Atlas connection string for the dedicated `nibash` database (added in the database phase).
+Requirements: Node.js 20.9+ and MongoDB. Local development can use a local MongoDB on `127.0.0.1:27017`; production must set `MONGODB_URI` to the dedicated `nibash` Atlas database.
 
 ```bash
 cp .env.example .env
@@ -21,18 +21,31 @@ The API listens on http://localhost:5000 by default.
 See `.env.example` for names only. Never commit `.env`.
 
 - App/CORS: `NODE_ENV`, `PORT`, `CLIENT_URL`, `CORS_ORIGINS`
-- Database: `MONGODB_URI`
+- Database: `MONGODB_URI`, `MONGODB_DB_NAME`
 - Auth: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
 - JWT: `JWT_ISSUER`, `JWT_AUDIENCE`
 - Payments (test mode): `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_CURRENCY_BDT_PER_USD`
 - AI: `GEMINI_API_KEY`, `GEMINI_MODEL`
 - Email (optional): `RESEND_API_KEY`, `EMAIL_FROM`
 
+## Create the first admin
+
+After configuring MongoDB and `BETTER_AUTH_SECRET`, create or promote the demo admin by email (the password is read only from the environment and is never printed):
+
+```bash
+ADMIN_NAME="Nibash Estates Admin" ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD="set-a-strong-password" npm run seed:admin
+```
+
 ## Endpoints (current skeleton)
 
 - `GET /` — service status
-- `GET /api/health` — health check
+- `GET /api/health` — health check (also reports whether auth is configured)
 - `GET /api/brand` — public brand defaults
+- `/api/auth/*` — Better Auth (email/password, Google when configured, JWT plugin)
+- `GET /api/me` — current user from a verified JWT + fresh DB role/status
+- `PATCH /api/me/profile` — update own name/image only
+- `GET /api/admin/users` — admin-only user list
+- `PATCH /api/admin/users/:id` — admin-only role/status update
 
 ## Payments
 

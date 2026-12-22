@@ -2,9 +2,12 @@ import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
+import { authHandler } from "./config/auth.js";
 import { env } from "./config/env.js";
+import { adminRouter } from "./routes/admin.js";
 import { brandRouter } from "./routes/brand.js";
 import { healthRouter } from "./routes/health.js";
+import { meRouter } from "./routes/me.js";
 
 export const app = express();
 
@@ -14,14 +17,23 @@ app.use(
   cors({
     credentials: true,
     origin(origin, callback) {
-      if (!origin || env.corsOrigins.includes(origin)) {
-        callback(null, true);
-        return;
-      }
-      callback(new Error(`Origin ${origin} is not allowed by CORS`));
+      callback(null, !origin || env.corsOrigins.includes(origin));
     },
   }),
 );
+
+// Better Auth owns its request-body parsing, so mount it before express.json().
+if (authHandler) {
+  const handler = authHandler;
+  app.all(["/api/auth", "/api/auth/*splat"], (req, res) => {
+    void handler(req, res);
+  });
+} else {
+  app.all(["/api/auth", "/api/auth/*splat"], (_req, res) => {
+    res.status(503).json({ error: "Authentication is not configured" });
+  });
+}
+
 app.use(express.json({ limit: "1mb" }));
 
 app.use(
@@ -36,10 +48,12 @@ app.use(
 );
 
 app.get("/", (_req, res) => {
-  res.json({ service: "nibash-server", status: "ok" });
+  res.json({ service: "nibash-server", status: "ok", authConfigured: env.authConfigured });
 });
 app.use("/api/health", healthRouter);
 app.use("/api/brand", brandRouter);
+app.use("/api/me", meRouter);
+app.use("/api/admin", adminRouter);
 
 app.use((_req, res) => {
   res.status(404).json({ error: "Route not found" });
