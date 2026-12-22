@@ -370,3 +370,143 @@ adminRouter.put("/site-content", async (req, res, next) => {
   }
 });
 
+/* ---------------- Phase 6/7: requests + notifications ---------------- */
+
+const REQUEST_STATUSES = ["new", "contacted", "closed"] as const;
+
+function docId(doc: Record<string, unknown>): string {
+  const id = doc._id;
+  return id && typeof id === "object" && "toString" in id ? id.toString() : typeof id === "string" ? id : "";
+}
+
+function isoDate(value: unknown): string | null {
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === "string" ? value : null;
+}
+
+function toPublicRequest(doc: Record<string, unknown>) {
+  return {
+    id: docId(doc),
+    type: typeof doc.type === "string" ? doc.type : "contact",
+    name: typeof doc.name === "string" ? doc.name : "",
+    email: typeof doc.email === "string" ? doc.email : "",
+    phone: typeof doc.phone === "string" ? doc.phone : "",
+    message: typeof doc.message === "string" ? doc.message : "",
+    propertyId: typeof doc.propertyId === "string" ? doc.propertyId : "",
+    propertyName: typeof doc.propertyName === "string" ? doc.propertyName : "",
+    preferredDate: typeof doc.preferredDate === "string" ? doc.preferredDate : "",
+    status: typeof doc.status === "string" ? doc.status : "new",
+    createdAt: isoDate(doc.createdAt),
+    updatedAt: isoDate(doc.updatedAt),
+  };
+}
+
+function toPublicNotification(doc: Record<string, unknown>) {
+  return {
+    id: docId(doc),
+    type: typeof doc.type === "string" ? doc.type : "",
+    title: typeof doc.title === "string" ? doc.title : "",
+    message: typeof doc.message === "string" ? doc.message : "",
+    requestId: typeof doc.requestId === "string" ? doc.requestId : "",
+    read: doc.read === true,
+    createdAt: isoDate(doc.createdAt),
+  };
+}
+
+/** GET /api/admin/requests */
+adminRouter.get("/requests", async (req, res, next) => {
+  try {
+    const filter: Record<string, unknown> = {};
+    if (typeof req.query.status === "string" && (REQUEST_STATUSES as readonly string[]).includes(req.query.status)) {
+      filter.status = req.query.status;
+    }
+    const search = String(req.query.search ?? "").trim();
+    if (search) {
+      const pattern = new RegExp(escapeRegExp(search), "i");
+      filter.$or = [{ name: pattern }, { email: pattern }, { phone: pattern }, { message: pattern }];
+    }
+    const { limit, page } = parsePageParams(req);
+    const db = await getDb();
+    const collection = db.collection("requests");
+    const [docs, total] = await Promise.all([
+      collection.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
+      collection.countDocuments(filter),
+    ]);
+    res.json({ requests: docs.map((d) => toPublicRequest(d as Record<string, unknown>)), total, page, limit });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const updateRequestSchema = z.strictObject({ status: z.enum(REQUEST_STATUSES) });
+
+/** PATCH /api/admin/requests/:id */
+adminRouter.patch("/requests/:id", async (req, res, next) => {
+  try {
+    const parsed = updateRequestSchema.safeParse(req.body);
+    if (!parsed.success || !ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: "Invalid request update" });
+    }
+    const db = await getDb();
+    const collection = db.collection("requests");
+    const existing = await collection.findOne({ _id: new ObjectId(req.params.id) });
+    if (!existing) return res.status(404).json({ error: "Request not found" });
+    await collection.updateOne(
+      { _id: existing._id },
+      { $set: { status: parsed.data.status, updatedAt: new Date() } },
+    );
+    const updated = await collection.findOne({ _id: existing._id });
+    return res.json({ request: updated ? toPublicRequest(updated as Record<string, unknown>) : null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** GET /api/admin/notifications */
+adminRouter.get("/notifications", async (_req, res, next) => {
+  try {
+    const db = await getDb();
+    const collection = db.collection("notifications");
+    const [docs, unread] = await Promise.all([
+      collection.find({}).sort({ createdAt: -1 }).limit(50).toArray(),
+      collection.countDocuments({ read: { $ne: true } }),
+    ]);
+    res.json({
+      notifications: docs.map((d) => toPublicNotification(d as Record<string, unknown>)),
+      unread,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** PATCH /api/admin/notifications/:id/read */
+adminRouter.patch("/notifications/:id/read", async (req, res, next) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) return res.status(404).json({ error: "Notification not found" });
+    const db = await getDb();
+    const collection = db.collection("notifications");
+    const existing = await collection.findOne({ _id: new ObjectId(req.params.id) });
+    if (!existing) return res.status(404).json({ error: "Notification not found" });
+    await collection.updateOne({ _id: existing._id }, { $set: { read: true, readAt: new Date() } });
+    const updated = await collection.findOne({ _id: existing._id });
+    return res.json({ notification: updated ? toPublicNotification(updated as Record<string, unknown>) : null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** POST /api/admin/notifications/read-all */
+adminRouter.post("/notifications/read-all", async (_req, res, next) => {
+  try {
+    const db = await getDb();
+    const result = await db.collection("notifications").updateMany(
+      { read: { $ne: true } },
+      { $set: { read: true, readAt: new Date() } },
+    );
+    res.json({ updated: result.modifiedCount });
+  } catch (error) {
+    next(error);
+  }
+});
+
