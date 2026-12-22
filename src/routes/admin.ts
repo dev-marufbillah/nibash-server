@@ -512,3 +512,16 @@ adminRouter.post("/notifications/read-all", async (_req, res, next) => {
   }
 });
 
+/** GET /api/admin/properties/:id — single property including unpublished, for the edit form. */
+adminRouter.get("/properties/:id", async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const collection = db.collection("properties");
+    const doc = await findPropertyDoc(collection, req.params.id);
+    if (!doc) return res.status(404).json({ error: "Property not found" });
+    return res.json({ property: toPublicProperty(doc as Record<string, unknown>) });
+  } catch (error) {
+    return next(error);
+  }
+});
+

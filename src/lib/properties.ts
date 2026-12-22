@@ -27,6 +27,7 @@ export interface PublicProperty {
   lat: number | null;
   lng: number | null;
   featured: boolean;
+  published: boolean;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -84,6 +85,7 @@ export function toPublicProperty(doc: Record<string, unknown>): PublicProperty {
     lat: asNumberOrNull(doc.lat),
     lng: asNumberOrNull(doc.lng),
     featured: doc.featured === true,
+    published: doc.published !== false,
     createdAt: asIsoDate(doc.createdAt),
     updatedAt: asIsoDate(doc.updatedAt),
   };
