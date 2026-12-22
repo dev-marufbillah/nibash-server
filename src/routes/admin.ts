@@ -5,6 +5,7 @@ import { findUserById, getDb, updateUserById } from "../config/mongodb.js";
 import { ROLES, USER_STATUSES, toPublicUser } from "../lib/users.js";
 import { sampleProperties } from "../data/sample-properties.js";
 import { toPublicProperty } from "../lib/properties.js";
+import { isSiteContentKey, mergeSiteContent } from "../lib/site-content.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 
 export const adminRouter = Router();
@@ -332,6 +333,40 @@ adminRouter.get("/stats", async (_req, res, next) => {
     });
   } catch (error) {
     next(error);
+  }
+});
+
+/* ---------------- Phase 6: site content ---------------- */
+
+const siteContentUpdateSchema = z.strictObject({
+  values: z.record(z.string().min(1).max(80), z.string().max(2000)),
+});
+
+/** PUT /api/admin/site-content — upsert partial site-content values. */
+adminRouter.put("/site-content", async (req, res, next) => {
+  try {
+    const parsed = siteContentUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid site content", issues: parsed.error.issues.map((i) => i.message) });
+    }
+    const entries = Object.entries(parsed.data.values);
+    const unknown = entries.filter(([key]) => !isSiteContentKey(key)).map(([key]) => key);
+    if (unknown.length > 0) {
+      return res.status(400).json({ error: `Unknown site content keys: ${unknown.join(", ")}` });
+    }
+    const db = await getDb();
+    const collection = db.collection<{ _id: string; values?: Record<string, string>; createdAt?: Date; updatedAt?: Date }>("site_content");
+    const existing = await collection.findOne({ _id: "main" });
+    const merged = mergeSiteContent({ ...(existing?.values as object | undefined), ...parsed.data.values });
+    const now = new Date();
+    await collection.updateOne(
+      { _id: "main" },
+      { $set: { values: merged, updatedAt: now }, $setOnInsert: { createdAt: now } },
+      { upsert: true },
+    );
+    return res.json({ values: merged });
+  } catch (error) {
+    return next(error);
   }
 });
 
