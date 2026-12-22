@@ -9,6 +9,7 @@ import { adminRouter } from "./routes/admin.js";
 import { brandRouter } from "./routes/brand.js";
 import { healthRouter } from "./routes/health.js";
 import { meRouter } from "./routes/me.js";
+import { propertiesRouter } from "./routes/properties.js";
 
 type HelmetFn = (
   options?: HelmetOptions,
@@ -60,6 +61,7 @@ app.get("/", (_req, res) => {
 });
 app.use("/api/health", healthRouter);
 app.use("/api/brand", brandRouter);
+app.use("/api/properties", propertiesRouter);
 app.use("/api/me", meRouter);
 app.use("/api/admin", adminRouter);
 

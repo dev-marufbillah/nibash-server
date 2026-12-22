@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { findUserById, getDb, updateUserById } from "../config/mongodb.js";
 import { ROLES, USER_STATUSES, toPublicUser } from "../lib/users.js";
+import { sampleProperties } from "../data/sample-properties.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 
 export const adminRouter = Router();
@@ -98,5 +99,33 @@ adminRouter.patch("/users/:id", async (req, res, next) => {
     return res.json({ user: toPublicUser(doc) });
   } catch (error) {
     return next(error);
+  }
+});
+
+/** POST /api/admin/properties/seed — upsert the Phase 5 seed catalogue by slug (idempotent). */
+adminRouter.post("/properties/seed", async (_req, res, next) => {
+  try {
+    const db = await getDb();
+    const collection = db.collection("properties");
+    await collection.createIndex({ slug: 1 }, { unique: true });
+    await collection.createIndex({ categorySlug: 1 });
+    const now = new Date();
+    let inserted = 0;
+    let existing = 0;
+    for (const property of sampleProperties) {
+      const result = await collection.updateOne(
+        { slug: property.slug },
+        {
+          $setOnInsert: { ...property, createdAt: now },
+          $set: { updatedAt: now },
+        },
+        { upsert: true },
+      );
+      if (result.upsertedCount > 0) inserted += 1;
+      else existing += 1;
+    }
+    res.json({ inserted, existing, total: sampleProperties.length });
+  } catch (error) {
+    next(error);
   }
 });
