@@ -1,8 +1,10 @@
 import { Router } from "express";
+import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { findUserById, getDb, updateUserById } from "../config/mongodb.js";
 import { ROLES, USER_STATUSES, toPublicUser } from "../lib/users.js";
 import { sampleProperties } from "../data/sample-properties.js";
+import { toPublicProperty } from "../lib/properties.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 
 export const adminRouter = Router();
@@ -129,3 +131,207 @@ adminRouter.post("/properties/seed", async (_req, res, next) => {
     next(error);
   }
 });
+
+/* ---------------- Phase 6: property CRUD + dashboard stats ---------------- */
+
+const propertyCategories = ["residential", "commercial", "condominium", "land"] as const;
+const propertyStatuses = ["Handover-ready", "Ongoing", "Upcoming", "Completed"] as const;
+
+const propertyShape = {
+  slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "slug must be lowercase words separated by hyphens").min(2).max(80),
+  name: z.string().trim().min(2).max(120),
+  categorySlug: z.enum(propertyCategories),
+  categoryLabel: z.string().trim().min(1).max(40),
+  area: z.string().trim().min(1).max(80),
+  city: z.string().trim().min(1).max(80),
+  address: z.string().trim().max(200).optional(),
+  status: z.enum(propertyStatuses),
+  description: z.string().trim().max(4000).optional(),
+  amenities: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+  images: z.array(z.string().url().max(2000)).max(12).optional(),
+  beds: z.number().int().min(0).max(50).nullable().optional(),
+  baths: z.number().int().min(0).max(50).nullable().optional(),
+  sizeSqft: z.number().finite().min(0).max(10000000).nullable().optional(),
+  priceText: z.string().trim().max(120).optional(),
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
+  featured: z.boolean().optional(),
+  published: z.boolean().optional(),
+};
+
+const propertyCreateSchema = z
+  .strictObject(propertyShape)
+  .required({ slug: true, name: true, categorySlug: true, categoryLabel: true, area: true, city: true, status: true });
+
+const propertyUpdateSchema = z
+  .strictObject(propertyShape)
+  .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });
+
+type PropertyCollection = Awaited<ReturnType<typeof getDb>> extends never
+  ? never
+  : import("mongodb").Collection<Record<string, unknown>>;
+
+async function findPropertyDoc(collection: PropertyCollection, identifier: string) {
+  const clauses: Record<string, unknown>[] = [{ slug: identifier }, { _id: identifier }];
+  if (ObjectId.isValid(identifier)) clauses.push({ _id: new ObjectId(identifier) });
+  return collection.findOne({ $or: clauses });
+}
+
+function parsePageParams(req: { query: Record<string, unknown> }) {
+  const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? "24"), 10) || 24, 1), 100);
+  const page = Math.max(Number.parseInt(String(req.query.page ?? "1"), 10) || 1, 1);
+  return { limit, page };
+}
+
+/** GET /api/admin/properties — admin list, including unpublished rows. */
+adminRouter.get("/properties", async (req, res, next) => {
+  try {
+    const filter: Record<string, unknown> = {};
+    const search = String(req.query.search ?? "").trim();
+    if (search) {
+      const pattern = new RegExp(escapeRegExp(search), "i");
+      filter.$or = [{ name: pattern }, { area: pattern }, { city: pattern }, { slug: pattern }];
+    }
+    if (typeof req.query.category === "string" && req.query.category) filter.categorySlug = req.query.category;
+    if (typeof req.query.status === "string" && req.query.status) filter.status = req.query.status;
+    if (req.query.published === "true") filter.published = true;
+    if (req.query.published === "false") filter.published = false;
+    const { limit, page } = parsePageParams(req);
+    const db = await getDb();
+    const collection = db.collection("properties");
+    const [docs, total] = await Promise.all([
+      collection.find(filter).sort({ updatedAt: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
+      collection.countDocuments(filter),
+    ]);
+    res.json({ properties: docs.map((doc) => toPublicProperty(doc as Record<string, unknown>)), total, page, limit });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** POST /api/admin/properties — create a property. */
+adminRouter.post("/properties", async (req, res, next) => {
+  try {
+    const parsed = propertyCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid property", issues: parsed.error.issues.map((i) => i.message) });
+    }
+    const data = parsed.data;
+    const db = await getDb();
+    const collection = db.collection("properties");
+    const existing = await collection.findOne({ slug: data.slug });
+    if (existing) return res.status(409).json({ error: "A property with this slug already exists" });
+    const now = new Date();
+    const doc = {
+      ...data,
+      address: data.address ?? "",
+      description: data.description ?? "",
+      amenities: data.amenities ?? [],
+      images: data.images ?? [],
+      image: (data.images ?? [])[0] ?? "",
+      beds: data.beds ?? null,
+      baths: data.baths ?? null,
+      sizeSqft: data.sizeSqft ?? null,
+      priceText: data.priceText ?? "",
+      lat: data.lat ?? null,
+      lng: data.lng ?? null,
+      featured: data.featured ?? false,
+      published: data.published ?? true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const result = await collection.insertOne(doc);
+    const created = await collection.findOne({ _id: result.insertedId });
+    return res.status(201).json({ property: created ? toPublicProperty(created as Record<string, unknown>) : null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** PATCH /api/admin/properties/:id — update a property by slug or ObjectId. */
+adminRouter.patch("/properties/:id", async (req, res, next) => {
+  try {
+    const parsed = propertyUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid property update", issues: parsed.error.issues.map((i) => i.message) });
+    }
+    const db = await getDb();
+    const collection = db.collection("properties");
+    const existing = await findPropertyDoc(collection, req.params.id);
+    if (!existing) return res.status(404).json({ error: "Property not found" });
+    const data = parsed.data;
+    if (data.slug && data.slug !== existing.slug) {
+      const clash = await collection.findOne({ slug: data.slug });
+      if (clash) return res.status(409).json({ error: "A property with this slug already exists" });
+    }
+    const updates = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined));
+    if (Array.isArray(data.images)) updates.image = (data.images as string[])[0] ?? "";
+    await collection.updateOne({ _id: existing._id }, { $set: { ...updates, updatedAt: new Date() } });
+    const updated = await collection.findOne({ _id: existing._id });
+    return res.json({ property: updated ? toPublicProperty(updated as Record<string, unknown>) : null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** DELETE /api/admin/properties/:id */
+adminRouter.delete("/properties/:id", async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const collection = db.collection("properties");
+    const existing = await findPropertyDoc(collection, req.params.id);
+    if (!existing) return res.status(404).json({ error: "Property not found" });
+    await collection.deleteOne({ _id: existing._id });
+    return res.json({ deleted: true, id: String(existing.slug ?? req.params.id) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** GET /api/admin/stats — dashboard aggregates. */
+adminRouter.get("/stats", async (_req, res, next) => {
+  try {
+    const db = await getDb();
+    const users = db.collection("user");
+    const properties = db.collection("properties");
+    const requests = db.collection("requests");
+    const [
+      totalUsers, totalAdmins, totalCustomers, suspendedUsers,
+      totalProperties, publishedProperties, featuredProperties,
+      totalRequests, newRequests,
+      byCategoryRaw, byStatusRaw, recentUsersRaw, recentPropertiesRaw,
+    ] = await Promise.all([
+      users.countDocuments({}),
+      users.countDocuments({ role: "admin" }),
+      users.countDocuments({ role: "customer" }),
+      users.countDocuments({ status: "suspended" }),
+      properties.countDocuments({}),
+      properties.countDocuments({ published: { $ne: false } }),
+      properties.countDocuments({ featured: true }),
+      requests.countDocuments({}),
+      requests.countDocuments({ status: "new" }),
+      properties.aggregate([{ $group: { _id: "$categorySlug", count: { $sum: 1 } } }]).toArray(),
+      properties.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]).toArray(),
+      users.find({}).sort({ createdAt: -1 }).limit(5).toArray(),
+      properties.find({}).sort({ updatedAt: -1, createdAt: -1 }).limit(5).toArray(),
+    ]);
+    const toCounts = (rows: Array<Record<string, unknown>>) =>
+      Object.fromEntries(rows.map((r) => [String(r._id ?? "unknown"), Number(r.count ?? 0)]));
+    res.json({
+      users: { total: totalUsers, admins: totalAdmins, customers: totalCustomers, suspended: suspendedUsers },
+      properties: {
+        total: totalProperties,
+        published: publishedProperties,
+        featured: featuredProperties,
+        byCategory: toCounts(byCategoryRaw as Array<Record<string, unknown>>),
+        byStatus: toCounts(byStatusRaw as Array<Record<string, unknown>>),
+      },
+      requests: { total: totalRequests, new: newRequests },
+      recentUsers: recentUsersRaw.map((u) => toPublicUser(u as Record<string, unknown>)),
+      recentProperties: recentPropertiesRaw.map((p) => toPublicProperty(p as Record<string, unknown>)),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
