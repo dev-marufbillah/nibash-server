@@ -167,6 +167,7 @@ const propertyCreateSchema = z
 
 const propertyUpdateSchema = z
   .strictObject(propertyShape)
+  .partial()
   .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });
 
 type PropertyCollection = Awaited<ReturnType<typeof getDb>> extends never
