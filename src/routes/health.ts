@@ -9,6 +9,8 @@ healthRouter.get("/", (_req, res) => {
     service: "nibash-server",
     authConfigured: env.authConfigured,
     googleConfigured: env.googleConfigured,
+    stripeConfigured: env.stripeConfigured,
+    geminiConfigured: env.geminiConfigured,
     timestamp: new Date().toISOString(),
   });
 });

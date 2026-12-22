@@ -16,6 +16,8 @@ const envSchema = z.object({
   BETTER_AUTH_URL: z.string().url().default("http://localhost:5000"),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  STRIPE_SECRET_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
   JWT_ISSUER: z.string().url().optional(),
   JWT_AUDIENCE: z.string().optional(),
 });
@@ -46,6 +48,8 @@ export const env = {
     mongoUri && betterAuthSecret && betterAuthSecret.length >= 32,
   ),
   googleConfigured: Boolean(parsed.data.GOOGLE_CLIENT_ID && parsed.data.GOOGLE_CLIENT_SECRET),
+  stripeConfigured: Boolean(parsed.data.STRIPE_SECRET_KEY),
+  geminiConfigured: Boolean(parsed.data.GEMINI_API_KEY),
   jwtIssuer: parsed.data.JWT_ISSUER?.replace(/\/+$/, "") ?? betterAuthUrl,
   jwtAudience: parsed.data.JWT_AUDIENCE ?? betterAuthUrl,
   corsOrigins: Array.from(new Set([parsed.data.CLIENT_URL, ...extraOrigins])),

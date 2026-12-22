@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { findUserById, getDb, updateUserById } from "../config/mongodb.js";
+import { env } from "../config/env.js";
 import { ROLES, USER_STATUSES, toPublicUser } from "../lib/users.js";
 import { sampleProperties } from "../data/sample-properties.js";
 import { toPublicProperty } from "../lib/properties.js";
@@ -328,6 +329,7 @@ adminRouter.get("/stats", async (_req, res, next) => {
         byStatus: toCounts(byStatusRaw as Array<Record<string, unknown>>),
       },
       requests: { total: totalRequests, new: newRequests },
+      integrations: { google: env.googleConfigured, stripe: env.stripeConfigured, gemini: env.geminiConfigured },
       recentUsers: recentUsersRaw.map((u) => toPublicUser(u as Record<string, unknown>)),
       recentProperties: recentPropertiesRaw.map((p) => toPublicProperty(p as Record<string, unknown>)),
     });
