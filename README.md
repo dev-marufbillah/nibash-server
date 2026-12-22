@@ -2,7 +2,9 @@
 
 Express + TypeScript API for **Nibash Estates**: authentication, properties, visit bookings, payments, AI assistant, dashboards and Site Content.
 
-Live URL: to be added after the first production deployment.
+Live URL: https://nibash-server.vercel.app
+
+Production deployments run from the `main` branch on Vercel (`api/index.js` entrypoint).
 
 ## Local setup
 
