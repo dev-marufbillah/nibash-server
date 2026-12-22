@@ -1,13 +1,21 @@
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
-import helmet from "helmet";
+import helmetImport from "helmet";
+import type { HelmetOptions } from "helmet";
 import { authHandler } from "./config/auth.js";
 import { env } from "./config/env.js";
 import { adminRouter } from "./routes/admin.js";
 import { brandRouter } from "./routes/brand.js";
 import { healthRouter } from "./routes/health.js";
 import { meRouter } from "./routes/me.js";
+
+type HelmetFn = (
+  options?: HelmetOptions,
+) => (req: Request, res: Response, next: NextFunction) => void;
+
+const helmet = (((helmetImport as unknown) as { default?: HelmetFn }).default ??
+  helmetImport) as HelmetFn;
 
 export const app = express();
 
