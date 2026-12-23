@@ -13,6 +13,9 @@ import { propertiesRouter } from "./routes/properties.js";
 import { siteContentRouter } from "./routes/site-content.js";
 import { requestsRouter } from "./routes/requests.js";
 import { categoriesRouter } from "./routes/categories.js";
+import { bookingsRouter } from "./routes/bookings.js";
+import { notificationsRouter } from "./routes/notifications.js";
+import { reviewsRouter } from "./routes/reviews.js";
 
 type HelmetFn = (
   options?: HelmetOptions,
@@ -64,7 +67,10 @@ app.get("/", (_req, res) => {
 });
 app.use("/api/health", healthRouter);
 app.use("/api/brand", brandRouter);
+app.use("/api/properties", reviewsRouter);
 app.use("/api/properties", propertiesRouter);
+app.use("/api/bookings", bookingsRouter);
+app.use("/api/notifications", notificationsRouter);
 app.use("/api/site-content", siteContentRouter);
 app.use("/api/requests", requestsRouter);
 app.use("/api/categories", categoriesRouter);
