@@ -126,3 +126,35 @@ reviewsRouter.post("/:slug/reviews", requireAuth, async (req, res, next) => {
     return next(error);
   }
 });
+
+/** GET /api/reviews — latest public reviews across all properties (homepage testimonials). */
+export const latestReviewsRouter = Router();
+latestReviewsRouter.get("/", async (_req, res, next) => {
+  try {
+    const db = await getDb();
+    const reviews = await db.collection("reviews").find({}).sort({ createdAt: -1 }).limit(6).toArray();
+    const properties = db.collection("properties");
+    const enriched = await Promise.all(
+      reviews.map(async (doc) => {
+        const slug = typeof doc.propertySlug === "string" ? doc.propertySlug : "";
+        const prop = slug
+          ? await properties.findOne({ slug }, { projection: { name: 1, categorySlug: 1 } })
+          : null;
+        return {
+          _id: String(doc._id),
+          propertySlug: slug,
+          propertyName: typeof prop?.name === "string" ? prop.name : "Nibash Estates",
+          categorySlug: typeof prop?.categorySlug === "string" ? prop.categorySlug : "",
+          customerName: typeof doc.customerName === "string" ? doc.customerName : "Customer",
+          rating: typeof doc.rating === "number" ? doc.rating : 0,
+          text: typeof doc.text === "string" ? doc.text : "",
+          createdAt:
+            doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt ?? ""),
+        };
+      }),
+    );
+    return res.json({ reviews: enriched });
+  } catch (error) {
+    return next(error);
+  }
+});

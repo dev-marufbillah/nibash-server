@@ -28,6 +28,17 @@ propertiesRouter.get("/", async (req, res, next) => {
     if (status) filter.status = new RegExp(`^${escapeRegExp(status)}$`, "i");
 
     if (String(req.query.featured ?? "") === "true") filter.featured = true;
+    const minAmountRaw = String(req.query.minAmount ?? "").trim();
+    if (minAmountRaw && Number.isFinite(Number(minAmountRaw))) {
+      filter.reservationAmountBDT = { $gte: Number(minAmountRaw) };
+    }
+    const maxAmountRaw = String(req.query.maxAmount ?? "").trim();
+    if (maxAmountRaw && Number.isFinite(Number(maxAmountRaw))) {
+      filter.reservationAmountBDT = {
+        ...(filter.reservationAmountBDT as Record<string, number> | undefined),
+        $lte: Number(maxAmountRaw),
+      };
+    }
 
     const search = String(req.query.search ?? req.query.q ?? "").trim();
     if (search) {
@@ -43,21 +54,39 @@ propertiesRouter.get("/", async (req, res, next) => {
 
     const page = parsePositiveInt(req.query.page, 1, 100000);
     const limit = parsePositiveInt(req.query.limit, 24, 60);
+    const sortParam = String(req.query.sort ?? "").trim();
+    const sortSpec: { [key: string]: 1 | -1 } =
+      sortParam === "price-asc"
+        ? { reservationAmountBDT: 1, createdAt: -1 }
+        : sortParam === "price-desc"
+          ? { reservationAmountBDT: -1, createdAt: -1 }
+          : sortParam === "newest"
+            ? { createdAt: -1 }
+            : sortParam === "name"
+              ? { name: 1 }
+              : { featured: -1, createdAt: -1, name: 1 };
 
     const db = await getDb();
     const collection = db.collection(COLLECTION);
     const [docs, total] = await Promise.all([
       collection
         .find(filter)
-        .sort({ featured: -1, createdAt: -1, name: 1 })
+        .sort(sortSpec)
         .skip((page - 1) * limit)
         .limit(limit)
         .toArray(),
       collection.countDocuments(filter),
     ]);
+    const managerNames = await managerNamesFor(
+      docs.map((doc) => String((doc as Record<string, unknown>).managerId ?? "")),
+    );
 
     res.json({
-      properties: docs.map((doc) => toPublicProperty(doc as Record<string, unknown>)),
+      properties: docs.map((doc) => {
+        const pub = toPublicProperty(doc as Record<string, unknown>);
+        pub.managerName = managerNames.get(pub.managerId) ?? "";
+        return pub;
+      }),
       total,
       page,
       limit,
@@ -67,6 +96,34 @@ propertiesRouter.get("/", async (req, res, next) => {
     next(error);
   }
 });
+
+async function managerNamesFor(ids: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) return map;
+  try {
+    const db = await getDb();
+    const clauses: Record<string, unknown>[] = [{ _id: { $in: unique } }, { id: { $in: unique } }];
+    const objectIds = unique.filter((v) => ObjectId.isValid(v)).map((v) => new ObjectId(v));
+    if (objectIds.length > 0) clauses.push({ _id: { $in: objectIds } });
+    const users = await db
+      .collection("user")
+      .find({ $or: clauses }, { projection: { name: 1 } })
+      .toArray();
+    for (const u of users) {
+      const name = typeof u.name === "string" ? u.name : "";
+      if (!name) continue;
+      const rawId = u.id;
+      if (typeof rawId === "string" && rawId) map.set(rawId, name);
+      const oid = u._id;
+      if (typeof oid === "string" && oid) map.set(oid, name);
+      else if (oid && typeof oid === "object") map.set(String(oid), name);
+    }
+  } catch {
+    // Manager display name is decorative; never fail the catalogue.
+  }
+  return map;
+}
 
 async function findProperty(identifier: string, categorySlug?: string) {
   const clauses: Record<string, unknown>[] = [{ slug: identifier }, { _id: identifier }];
@@ -85,7 +142,10 @@ propertiesRouter.get("/:category/:id", async (req, res, next) => {
   try {
     const doc = await findProperty(req.params.id, req.params.category);
     if (!doc) return res.status(404).json({ error: "Property not found" });
-    return res.json({ property: toPublicProperty(doc as Record<string, unknown>) });
+    const property = toPublicProperty(doc as Record<string, unknown>);
+    const detailNames = await managerNamesFor([property.managerId]);
+    property.managerName = detailNames.get(property.managerId) ?? "";
+    return res.json({ property });
   } catch (error) {
     return next(error);
   }
@@ -96,7 +156,10 @@ propertiesRouter.get("/:id", async (req, res, next) => {
   try {
     const doc = await findProperty(req.params.id);
     if (!doc) return res.status(404).json({ error: "Property not found" });
-    return res.json({ property: toPublicProperty(doc as Record<string, unknown>) });
+    const property = toPublicProperty(doc as Record<string, unknown>);
+    const detailNames = await managerNamesFor([property.managerId]);
+    property.managerName = detailNames.get(property.managerId) ?? "";
+    return res.json({ property });
   } catch (error) {
     return next(error);
   }

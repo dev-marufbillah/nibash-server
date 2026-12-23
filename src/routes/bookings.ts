@@ -176,6 +176,16 @@ bookingsRouter.get("/", async (req, res, next) => {
     }
     const propertySlug = String(req.query.propertySlug ?? "").trim();
     if (propertySlug) filter.propertySlug = propertySlug;
+    const managerFilter = String(req.query.managerId ?? "").trim();
+    if (managerFilter && user.role === "admin") filter.managerId = managerFilter;
+    const fromDate = String(req.query.from ?? "").trim();
+    const toDate = String(req.query.to ?? "").trim();
+    if (fromDate || toDate) {
+      const range: Record<string, string> = {};
+      if (fromDate) range.$gte = fromDate;
+      if (toDate) range.$lte = toDate;
+      filter.visitDate = range;
+    }
     const search = String(req.query.search ?? "").trim();
     if (search) {
       const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");

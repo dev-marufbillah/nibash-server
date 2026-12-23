@@ -105,6 +105,7 @@ managerRouter.post("/properties", async (req, res, next) => {
       address: data.address ?? "",
       description: data.description ?? "",
       amenities: data.amenities ?? [],
+      features: data.features ?? [],
       images: data.images ?? [],
       image: (data.images ?? [])[0] ?? "",
       beds: data.beds ?? null,
@@ -190,11 +191,25 @@ managerRouter.delete("/properties/:id", async (req, res, next) => {
     if (!existing || existing.managerId !== req.currentUser.id) {
       return res.status(404).json({ error: "Property not found" });
     }
-    await collection.deleteOne({ _id: existing._id });
-    void logAudit(req.currentUser, "property.delete", "property", String(existing.slug ?? ""), {
-      via: "manager",
+    const slug = String(existing.slug ?? "");
+    const bookingCount = await db.collection("bookings").countDocuments({
+      $or: [{ propertyId: String(existing._id) }, { propertySlug: slug }],
     });
-    return res.json({ deleted: true, id: String(existing.slug ?? req.params.id) });
+    if (bookingCount > 0) {
+      const now = new Date();
+      await collection.updateOne(
+        { _id: existing._id },
+        { $set: { published: false, archivedAt: now, updatedAt: now } },
+      );
+      void logAudit(req.currentUser, "property.archive", "property", slug, {
+        via: "manager",
+        bookings: bookingCount,
+      });
+      return res.json({ archived: true, bookings: bookingCount, id: slug || String(req.params.id) });
+    }
+    await collection.deleteOne({ _id: existing._id });
+    void logAudit(req.currentUser, "property.delete", "property", slug, { via: "manager" });
+    return res.json({ deleted: true, id: slug || String(req.params.id) });
   } catch (error) {
     return next(error);
   }

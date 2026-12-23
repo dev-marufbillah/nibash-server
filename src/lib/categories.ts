@@ -4,13 +4,14 @@ export interface CategoryDef {
   slug: string;
   label: string;
   description: string;
+  image: string;
 }
 
 export const defaultCategories: CategoryDef[] = [
-  { slug: "residential", label: "Residential", description: "Homes and apartments for everyday living." },
-  { slug: "commercial", label: "Commercial", description: "Offices, retail and business spaces." },
-  { slug: "condominium", label: "Condominium", description: "Serviced condominium living with shared amenities." },
-  { slug: "land", label: "Land", description: "Plots and land for building your next chapter." },
+  { slug: "residential", label: "Residential", description: "Homes and apartments for everyday living.", image: "" },
+  { slug: "commercial", label: "Commercial", description: "Offices, retail and business spaces.", image: "" },
+  { slug: "condominium", label: "Condominium", description: "Serviced condominium living with shared amenities.", image: "" },
+  { slug: "land", label: "Land", description: "Plots and land for building your next chapter.", image: "" },
 ];
 
 export interface PublicCategory extends CategoryDef {
@@ -45,6 +46,7 @@ export function toPublicCategory(
     slug,
     label: typeof doc.label === "string" ? doc.label : slug,
     description: typeof doc.description === "string" ? doc.description : "",
+    image: typeof doc.image === "string" ? doc.image : "",
     propertyCount,
   };
 }

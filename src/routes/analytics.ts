@@ -166,6 +166,8 @@ analyticsRouter.get("/", async (_req, res, next) => {
 
     const paidTotals = (paidRevenueRaw[0] ?? {}) as Record<string, unknown>;
     const [totalBookings, totalTransactions] = totals;
+    const totalManagers = await db.collection("user").countDocuments({ role: "manager" });
+    const totalCompleted = await bookings.countDocuments({ status: "completed" });
 
     res.json({
       bookingsPerManager,
@@ -187,6 +189,8 @@ analyticsRouter.get("/", async (_req, res, next) => {
         transactions: totalTransactions,
         paidTransactions: Number(paidTotals.count ?? 0),
         revenueBDT: Number(paidTotals.revenueBDT ?? 0),
+        managers: totalManagers,
+        completedBookings: totalCompleted,
       },
       // Recent transactions for the admin transactions table.
       recentTransactions: (

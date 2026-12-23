@@ -6,6 +6,13 @@
  * whether the identifier is a slug or a Mongo ObjectId.
  */
 
+export interface PropertyFeature {
+  name: string;
+  description: string;
+  category: string;
+  image: string;
+}
+
 export interface PublicProperty {
   id: string;
   slug: string;
@@ -30,6 +37,8 @@ export interface PublicProperty {
   published: boolean;
   reservationAmountBDT: number;
   managerId: string;
+  features: PropertyFeature[];
+  managerName: string;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -51,6 +60,24 @@ function asIsoDate(value: unknown): string | null {
   if (value instanceof Date) return value.toISOString();
   if (typeof value === "string" && value.length > 0) return value;
   return null;
+}
+
+function asFeatures(value: unknown): PropertyFeature[] {
+  if (!Array.isArray(value)) return [];
+  const out: PropertyFeature[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    if (!name) continue;
+    out.push({
+      name: name.slice(0, 80),
+      description: typeof record.description === "string" ? record.description.slice(0, 300) : "",
+      category: typeof record.category === "string" ? record.category.slice(0, 60) : "",
+      image: typeof record.image === "string" ? record.image.slice(0, 2000) : "",
+    });
+  }
+  return out.slice(0, 20);
 }
 
 export function toPublicProperty(doc: Record<string, unknown>): PublicProperty {
@@ -90,6 +117,8 @@ export function toPublicProperty(doc: Record<string, unknown>): PublicProperty {
     published: doc.published !== false,
     reservationAmountBDT: asNumberOrNull(doc.reservationAmountBDT) ?? 0,
     managerId: asString(doc.managerId),
+    features: asFeatures(doc.features),
+    managerName: asString(doc.managerName),
     createdAt: asIsoDate(doc.createdAt),
     updatedAt: asIsoDate(doc.updatedAt),
   };

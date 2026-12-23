@@ -153,6 +153,7 @@ export const propertyShape = {
   status: z.enum(propertyStatuses),
   description: z.string().trim().max(4000).optional(),
   amenities: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+  features: z.array(z.strictObject({ name: z.string().trim().min(1).max(80), description: z.string().trim().max(300).optional(), category: z.string().trim().max(60).optional(), image: z.string().url().max(2000).optional() })).max(20).optional(),
   images: z.array(z.string().url().max(2000)).max(12).optional(),
   beds: z.number().int().min(0).max(50).nullable().optional(),
   baths: z.number().int().min(0).max(50).nullable().optional(),
@@ -235,6 +236,7 @@ adminRouter.post("/properties", async (req, res, next) => {
       address: data.address ?? "",
       description: data.description ?? "",
       amenities: data.amenities ?? [],
+      features: data.features ?? [],
       images: data.images ?? [],
       image: (data.images ?? [])[0] ?? "",
       beds: data.beds ?? null,
@@ -293,9 +295,22 @@ adminRouter.delete("/properties/:id", async (req, res, next) => {
     const collection = db.collection("properties");
     const existing = await findPropertyDoc(collection, req.params.id);
     if (!existing) return res.status(404).json({ error: "Property not found" });
+    const slug = String(existing.slug ?? "");
+    const bookingCount = await db.collection("bookings").countDocuments({
+      $or: [{ propertyId: String(existing._id) }, { propertySlug: slug }],
+    });
+    if (bookingCount > 0) {
+      const now = new Date();
+      await collection.updateOne(
+        { _id: existing._id },
+        { $set: { published: false, archivedAt: now, updatedAt: now } },
+      );
+      void logAudit(req.currentUser, "property.archive", "property", slug, { bookings: bookingCount });
+      return res.json({ archived: true, bookings: bookingCount, id: slug || String(req.params.id) });
+    }
     await collection.deleteOne({ _id: existing._id });
-    void logAudit(req.currentUser, "property.delete", "property", String(existing.slug ?? ""));
-    return res.json({ deleted: true, id: String(existing.slug ?? req.params.id) });
+    void logAudit(req.currentUser, "property.delete", "property", slug);
+    return res.json({ deleted: true, id: slug || String(req.params.id) });
   } catch (error) {
     return next(error);
   }
@@ -543,6 +558,7 @@ const categoryCreateSchema = z.strictObject({
   slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "slug must be lowercase words separated by hyphens").min(2).max(60),
   label: z.string().trim().min(1).max(60),
   description: z.string().trim().max(300).optional(),
+  image: z.string().url().max(2000).optional(),
 });
 
 const categoryUpdateSchema = z
@@ -550,6 +566,7 @@ const categoryUpdateSchema = z
     slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).min(2).max(60).optional(),
     label: z.string().trim().min(1).max(60).optional(),
     description: z.string().trim().max(300).optional(),
+    image: z.string().url().max(2000).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "Nothing to update" });
 
@@ -598,7 +615,7 @@ adminRouter.post("/categories", async (req, res, next) => {
     const existing = await collection.findOne({ slug: parsed.data.slug });
     if (existing) return res.status(409).json({ error: "A category with this slug already exists" });
     const now = new Date();
-    const doc = { slug: parsed.data.slug, label: parsed.data.label, description: parsed.data.description ?? "", createdAt: now, updatedAt: now };
+    const doc = { slug: parsed.data.slug, label: parsed.data.label, description: parsed.data.description ?? "", image: parsed.data.image ?? "", createdAt: now, updatedAt: now };
     const result = await collection.insertOne(doc as never);
     const created = await collection.findOne({ _id: result.insertedId });
     void logAudit(req.currentUser, "category.create", "category", doc.slug);
