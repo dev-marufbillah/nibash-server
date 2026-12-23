@@ -26,8 +26,8 @@ See `.env.example` for names only. Never commit `.env`.
 - Database: `MONGODB_URI`, `MONGODB_DB_NAME`
 - Auth: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
 - JWT: `JWT_ISSUER`, `JWT_AUDIENCE`
-- Payments (test mode): `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_CURRENCY_BDT_PER_USD`
-- AI: `GEMINI_API_KEY`, `GEMINI_MODEL`
+- Payments (test mode): `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_BDT_PER_USD` (optional; default 120)
+- AI: `GEMINI_API_KEY`
 - Email (optional): `RESEND_API_KEY`, `EMAIL_FROM`
 
 ## Create the first admin
@@ -63,9 +63,37 @@ ADMIN_NAME="Nibash Estates Admin" ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD="
 - Scripts: `npm run seed:admin`, `npm run seed:properties`.
 - Health (`GET /api/health`) reports `authConfigured`, `googleConfigured`, `stripeConfigured`, `geminiConfigured` booleans only — never values.
 
+## Bookings (site visits)
+
+- `POST /api/bookings` — logged-in customer books a visit (`propertySlug`, `visitDate` YYYY-MM-DD, `timeSlot`, `visitors`). The reservation amount is copied from the property document on the server; clients never send an amount. Overlapping active visits for the same property/date/slot return `409`. A "Quotation ready" notification + queued email are created.
+- `GET /api/bookings` — role-scoped list (`status`, `paymentStatus`, `search`, `page`, `limit`).
+- `GET /api/bookings/:id` — owner customer, assigned manager, or admin.
+- `PATCH /api/bookings/:id/status` — assigned manager/admin lifecycle: `pending → confirmed/rejected → preparation → in_progress → completed`. Invalid transitions return `409`.
+- `PATCH /api/bookings/:id/cancel` — customer while `pending`; manager/admin before completion.
+- `GET/POST /api/properties/:slug/reviews` — public list + summary; posting requires a completed **and paid** booking for that property (one review per customer, re-posting updates it).
+
+## Categories, managers, notifications
+
+- `GET /api/categories` — public categories with published-property counts (defaults: residential, commercial, condominium, land).
+- `GET/POST/PATCH/DELETE /api/admin/categories[/:id]` — admin CRUD; deletion and slug renames are blocked (`409`) while properties use the category.
+- `POST /api/admin/managers` — admin creates a manager account (starts `pending`; activate via `PATCH /api/admin/users/:id`).
+- `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `POST /api/notifications/read-all` — the current user's in-app notifications.
+- `GET /api/admin/audit-log` — recent privileged actions (best-effort audit trail).
+
 ## Payments
 
-Stripe Checkout in test mode. Prices are shown in BDT; Stripe is charged in USD using the documented conversion `STRIPE_CURRENCY_BDT_PER_USD` (default 120 BDT = 1 USD).
+Stripe Checkout in test mode. Prices are shown in BDT; Stripe is charged in USD using the documented conversion `STRIPE_BDT_PER_USD` (default 120 BDT = 1 USD, USD 1.00 minimum charge).
+
+- `POST /api/payments/checkout` — customer starts a payment for a completed booking (server-side amount; a new transaction id per attempt; `503` until `STRIPE_SECRET_KEY` is set).
+- `GET /api/payments`, `GET /api/payments/:id` — role-scoped transaction history.
+- `POST /api/payments/:id/verify` — idempotent server-side verification against Stripe; safe to call repeatedly.
+- `POST /api/payments/:id/refund` — admin-only refund.
+- `POST /api/payments/webhook` — Stripe webhook (raw-body signature verification; idempotent paid/failed finalization).
+
+## Analytics & AI assistant
+
+- `GET /api/admin/analytics` — MongoDB aggregation series for admin charts: bookings per manager, monthly revenue, booking/payment status distributions, popular properties, completed bookings awaiting payment, plus recent transactions.
+- `POST /api/assistant/chat` — Gemini property assistant (login required). The prompt catalogue is built from published properties only, and returned slugs are re-validated against that set. `503` until `GEMINI_API_KEY` is set.
 
 ## License
 
