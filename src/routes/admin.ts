@@ -3,6 +3,9 @@ import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { findUserById, getDb, updateUserById } from "../config/mongodb.js";
 import { env } from "../config/env.js";
+import { auth } from "../config/auth.js";
+import { logAudit } from "../lib/audit.js";
+import { ensureDefaultCategories, toPublicCategory } from "../lib/categories.js";
 import { ROLES, USER_STATUSES, toPublicUser } from "../lib/users.js";
 import { sampleProperties } from "../data/sample-properties.js";
 import { toPublicProperty } from "../lib/properties.js";
@@ -100,6 +103,7 @@ adminRouter.patch("/users/:id", async (req, res, next) => {
       updatedAt: new Date(),
     });
     if (!doc) return res.status(404).json({ error: "User not found" });
+    void logAudit(req.currentUser, "user.update", "user", existing.id, { role: nextRole, status: nextStatus });
     return res.json({ user: toPublicUser(doc) });
   } catch (error) {
     return next(error);
@@ -136,13 +140,12 @@ adminRouter.post("/properties/seed", async (_req, res, next) => {
 
 /* ---------------- Phase 6: property CRUD + dashboard stats ---------------- */
 
-const propertyCategories = ["residential", "commercial", "condominium", "land"] as const;
 const propertyStatuses = ["Handover-ready", "Ongoing", "Upcoming", "Completed"] as const;
 
 const propertyShape = {
   slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "slug must be lowercase words separated by hyphens").min(2).max(80),
   name: z.string().trim().min(2).max(120),
-  categorySlug: z.enum(propertyCategories),
+  categorySlug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "categorySlug must be a category slug").min(2).max(60),
   categoryLabel: z.string().trim().min(1).max(40),
   area: z.string().trim().min(1).max(80),
   city: z.string().trim().min(1).max(80),
@@ -157,6 +160,8 @@ const propertyShape = {
   priceText: z.string().trim().max(120).optional(),
   lat: z.number().min(-90).max(90).nullable().optional(),
   lng: z.number().min(-180).max(180).nullable().optional(),
+  reservationAmountBDT: z.number().int().min(0).max(100000000).optional(),
+  managerId: z.string().trim().max(120).optional(),
   featured: z.boolean().optional(),
   published: z.boolean().optional(),
 };
@@ -238,6 +243,8 @@ adminRouter.post("/properties", async (req, res, next) => {
       priceText: data.priceText ?? "",
       lat: data.lat ?? null,
       lng: data.lng ?? null,
+      reservationAmountBDT: data.reservationAmountBDT ?? 0,
+      managerId: data.managerId ?? "",
       featured: data.featured ?? false,
       published: data.published ?? true,
       createdAt: now,
@@ -245,6 +252,7 @@ adminRouter.post("/properties", async (req, res, next) => {
     };
     const result = await collection.insertOne(doc);
     const created = await collection.findOne({ _id: result.insertedId });
+    void logAudit(req.currentUser, "property.create", "property", data.slug);
     return res.status(201).json({ property: created ? toPublicProperty(created as Record<string, unknown>) : null });
   } catch (error) {
     return next(error);
@@ -271,6 +279,7 @@ adminRouter.patch("/properties/:id", async (req, res, next) => {
     if (Array.isArray(data.images)) updates.image = (data.images as string[])[0] ?? "";
     await collection.updateOne({ _id: existing._id }, { $set: { ...updates, updatedAt: new Date() } });
     const updated = await collection.findOne({ _id: existing._id });
+    void logAudit(req.currentUser, "property.update", "property", String(existing.slug ?? ""));
     return res.json({ property: updated ? toPublicProperty(updated as Record<string, unknown>) : null });
   } catch (error) {
     return next(error);
@@ -285,6 +294,7 @@ adminRouter.delete("/properties/:id", async (req, res, next) => {
     const existing = await findPropertyDoc(collection, req.params.id);
     if (!existing) return res.status(404).json({ error: "Property not found" });
     await collection.deleteOne({ _id: existing._id });
+    void logAudit(req.currentUser, "property.delete", "property", String(existing.slug ?? ""));
     return res.json({ deleted: true, id: String(existing.slug ?? req.params.id) });
   } catch (error) {
     return next(error);
@@ -367,6 +377,7 @@ adminRouter.put("/site-content", async (req, res, next) => {
       { $set: { values: merged, updatedAt: now }, $setOnInsert: { createdAt: now } },
       { upsert: true },
     );
+    void logAudit(req.currentUser, "site_content.update", "site_content", "main");
     return res.json({ values: merged });
   } catch (error) {
     return next(error);
@@ -523,6 +534,173 @@ adminRouter.get("/properties/:id", async (req, res, next) => {
     return res.json({ property: toPublicProperty(doc as Record<string, unknown>) });
   } catch (error) {
     return next(error);
+  }
+});
+
+/* ---------------- Phase 6/8: categories + managers ---------------- */
+
+const categoryCreateSchema = z.strictObject({
+  slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "slug must be lowercase words separated by hyphens").min(2).max(60),
+  label: z.string().trim().min(1).max(60),
+  description: z.string().trim().max(300).optional(),
+});
+
+const categoryUpdateSchema = z
+  .strictObject({
+    slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).min(2).max(60).optional(),
+    label: z.string().trim().min(1).max(60).optional(),
+    description: z.string().trim().max(300).optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "Nothing to update" });
+
+async function findCategoryDoc(collection: import("mongodb").Collection<Record<string, unknown>>, identifier: string) {
+  const clauses: Record<string, unknown>[] = [{ slug: identifier }, { _id: identifier }];
+  if (ObjectId.isValid(identifier)) clauses.push({ _id: new ObjectId(identifier) });
+  return collection.findOne({ $or: clauses });
+}
+
+async function categoryCounts(db: Awaited<ReturnType<typeof getDb>>) {
+  const rows = await db
+    .collection("properties")
+    .aggregate([{ $group: { _id: "$categorySlug", count: { $sum: 1 } } }])
+    .toArray();
+  return new Map(rows.map((r) => [String(r._id), Number(r.count ?? 0)]));
+}
+
+/** GET /api/admin/categories — all categories with property usage counts. */
+adminRouter.get("/categories", async (_req, res, next) => {
+  try {
+    const db = await getDb();
+    await ensureDefaultCategories(db);
+    const [docs, counts] = await Promise.all([
+      db.collection("categories").find({}).sort({ label: 1 }).toArray(),
+      categoryCounts(db),
+    ]);
+    res.json({
+      categories: docs.map((doc) => {
+        const c = toPublicCategory(doc as Record<string, unknown>);
+        return { ...c, propertyCount: counts.get(c.slug) ?? 0 };
+      }),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** POST /api/admin/categories */
+adminRouter.post("/categories", async (req, res, next) => {
+  try {
+    const parsed = categoryCreateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid category", issues: parsed.error.issues.map((i) => i.message) });
+    const db = await getDb();
+    await ensureDefaultCategories(db);
+    const collection = db.collection("categories");
+    const existing = await collection.findOne({ slug: parsed.data.slug });
+    if (existing) return res.status(409).json({ error: "A category with this slug already exists" });
+    const now = new Date();
+    const doc = { slug: parsed.data.slug, label: parsed.data.label, description: parsed.data.description ?? "", createdAt: now, updatedAt: now };
+    const result = await collection.insertOne(doc as never);
+    const created = await collection.findOne({ _id: result.insertedId });
+    void logAudit(req.currentUser, "category.create", "category", doc.slug);
+    return res.status(201).json({ category: created ? toPublicCategory(created as Record<string, unknown>) : null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** PATCH /api/admin/categories/:id — slug change is blocked while properties use the old slug. */
+adminRouter.patch("/categories/:id", async (req, res, next) => {
+  try {
+    const parsed = categoryUpdateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid category update", issues: parsed.error.issues.map((i) => i.message) });
+    const db = await getDb();
+    const collection = db.collection("categories");
+    const existing = await findCategoryDoc(collection, req.params.id);
+    if (!existing) return res.status(404).json({ error: "Category not found" });
+    const oldSlug = String(existing.slug ?? "");
+    if (parsed.data.slug && parsed.data.slug !== oldSlug) {
+      const inUse = await db.collection("properties").countDocuments({ categorySlug: oldSlug });
+      if (inUse > 0) return res.status(409).json({ error: "Cannot rename a category that properties are using" });
+      const clash = await collection.findOne({ slug: parsed.data.slug });
+      if (clash) return res.status(409).json({ error: "A category with this slug already exists" });
+    }
+    const updates = Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined));
+    await collection.updateOne({ _id: existing._id }, { $set: { ...updates, updatedAt: new Date() } });
+    const updated = await collection.findOne({ _id: existing._id });
+    void logAudit(req.currentUser, "category.update", "category", oldSlug);
+    return res.json({ category: updated ? toPublicCategory(updated as Record<string, unknown>) : null });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** DELETE /api/admin/categories/:id — blocked while properties use it. */
+adminRouter.delete("/categories/:id", async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const collection = db.collection("categories");
+    const existing = await findCategoryDoc(collection, req.params.id);
+    if (!existing) return res.status(404).json({ error: "Category not found" });
+    const slug = String(existing.slug ?? "");
+    const inUse = await db.collection("properties").countDocuments({ categorySlug: slug });
+    if (inUse > 0) return res.status(409).json({ error: "Category is in use by properties and cannot be deleted" });
+    await collection.deleteOne({ _id: existing._id });
+    void logAudit(req.currentUser, "category.delete", "category", slug);
+    return res.json({ deleted: true, id: slug });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+const managerCreateSchema = z.strictObject({
+  name: z.string().trim().min(2).max(80),
+  email: z.string().trim().email().max(120),
+  password: z.string().min(8).max(128),
+});
+
+/** POST /api/admin/managers — Admin creates a manager (starts pending; activate via user update). */
+adminRouter.post("/managers", async (req, res, next) => {
+  try {
+    const parsed = managerCreateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid manager data", issues: parsed.error.issues.map((i) => i.message) });
+    if (!auth) return res.status(503).json({ error: "Authentication is not configured" });
+    let userId = "";
+    try {
+      const created = await auth.api.signUpEmail({ body: parsed.data });
+      userId = created.user.id;
+    } catch {
+      return res.status(409).json({ error: "Could not create this manager. The email may already be registered." });
+    }
+    const updated = await updateUserById(userId, { role: "manager", status: "pending", updatedAt: new Date() });
+    if (!updated) return res.status(500).json({ error: "Manager created but could not be activated for assignment" });
+    void logAudit(req.currentUser, "manager.create", "user", userId, { email: parsed.data.email });
+    return res.status(201).json({ user: toPublicUser(updated) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/** GET /api/admin/audit-log — recent privileged actions. */
+adminRouter.get("/audit-log", async (_req, res, next) => {
+  try {
+    const db = await getDb();
+    const docs = await db.collection("audit_log").find({}).sort({ createdAt: -1 }).limit(100).toArray();
+    res.json({
+      entries: docs.map((doc) => {
+        const record = doc as Record<string, unknown>;
+        const rawId = record._id;
+        return {
+          id: rawId && typeof rawId === "object" && "toString" in rawId ? rawId.toString() : String(rawId ?? ""),
+          actorEmail: typeof record.actorEmail === "string" ? record.actorEmail : "",
+          action: typeof record.action === "string" ? record.action : "",
+          targetType: typeof record.targetType === "string" ? record.targetType : "",
+          targetId: typeof record.targetId === "string" ? record.targetId : "",
+          createdAt: record.createdAt instanceof Date ? record.createdAt.toISOString() : typeof record.createdAt === "string" ? record.createdAt : null,
+        };
+      }),
+    });
+  } catch (error) {
+    next(error);
   }
 });
 

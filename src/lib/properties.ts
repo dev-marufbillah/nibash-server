@@ -28,6 +28,8 @@ export interface PublicProperty {
   lng: number | null;
   featured: boolean;
   published: boolean;
+  reservationAmountBDT: number;
+  managerId: string;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -86,6 +88,8 @@ export function toPublicProperty(doc: Record<string, unknown>): PublicProperty {
     lng: asNumberOrNull(doc.lng),
     featured: doc.featured === true,
     published: doc.published !== false,
+    reservationAmountBDT: asNumberOrNull(doc.reservationAmountBDT) ?? 0,
+    managerId: asString(doc.managerId),
     createdAt: asIsoDate(doc.createdAt),
     updatedAt: asIsoDate(doc.updatedAt),
   };

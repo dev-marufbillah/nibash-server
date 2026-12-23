@@ -12,6 +12,7 @@ import { meRouter } from "./routes/me.js";
 import { propertiesRouter } from "./routes/properties.js";
 import { siteContentRouter } from "./routes/site-content.js";
 import { requestsRouter } from "./routes/requests.js";
+import { categoriesRouter } from "./routes/categories.js";
 
 type HelmetFn = (
   options?: HelmetOptions,
@@ -66,6 +67,7 @@ app.use("/api/brand", brandRouter);
 app.use("/api/properties", propertiesRouter);
 app.use("/api/site-content", siteContentRouter);
 app.use("/api/requests", requestsRouter);
+app.use("/api/categories", categoriesRouter);
 app.use("/api/me", meRouter);
 app.use("/api/admin", adminRouter);
 

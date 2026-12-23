@@ -30,6 +30,8 @@ export interface SeedProperty {
   lng: number;
   featured: boolean;
   published: boolean;
+  reservationAmountBDT: number;
+  managerId: string;
 }
 
 function u(id: string, width = 1600) {
@@ -62,6 +64,8 @@ export const sampleProperties: SeedProperty[] = [
     baths: 5,
     sizeSqft: 4200,
     priceText: "Price on request",
+    reservationAmountBDT: 50000,
+    managerId: "",
     lat: 23.7925,
     lng: 90.4167,
     featured: true,
@@ -84,6 +88,8 @@ export const sampleProperties: SeedProperty[] = [
     baths: null,
     sizeSqft: 68000,
     priceText: "Leasing on enquiry",
+    reservationAmountBDT: 200000,
+    managerId: "",
     lat: 23.7938,
     lng: 90.4066,
     featured: true,
@@ -106,6 +112,8 @@ export const sampleProperties: SeedProperty[] = [
     baths: 4,
     sizeSqft: 3100,
     priceText: "Price on request",
+    reservationAmountBDT: 75000,
+    managerId: "",
     lat: 23.7461,
     lng: 90.3742,
     featured: true,
@@ -128,6 +136,8 @@ export const sampleProperties: SeedProperty[] = [
     baths: null,
     sizeSqft: 54000,
     priceText: "Price on request",
+    reservationAmountBDT: 25000,
+    managerId: "",
     lat: 23.8759,
     lng: 90.3795,
     featured: false,
@@ -150,6 +160,8 @@ export const sampleProperties: SeedProperty[] = [
     baths: 4,
     sizeSqft: 2850,
     priceText: "Price on request",
+    reservationAmountBDT: 60000,
+    managerId: "",
     lat: 23.8103,
     lng: 90.4454,
     featured: false,
@@ -172,6 +184,8 @@ export const sampleProperties: SeedProperty[] = [
     baths: null,
     sizeSqft: 24000,
     priceText: "Leasing on enquiry",
+    reservationAmountBDT: 150000,
+    managerId: "",
     lat: 22.2637,
     lng: 91.8389,
     featured: true,
