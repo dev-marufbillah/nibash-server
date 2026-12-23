@@ -142,7 +142,7 @@ adminRouter.post("/properties/seed", async (_req, res, next) => {
 
 const propertyStatuses = ["Handover-ready", "Ongoing", "Upcoming", "Completed"] as const;
 
-const propertyShape = {
+export const propertyShape = {
   slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "slug must be lowercase words separated by hyphens").min(2).max(80),
   name: z.string().trim().min(2).max(120),
   categorySlug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "categorySlug must be a category slug").min(2).max(60),
@@ -166,11 +166,11 @@ const propertyShape = {
   published: z.boolean().optional(),
 };
 
-const propertyCreateSchema = z
+export const propertyCreateSchema = z
   .strictObject(propertyShape)
   .required({ slug: true, name: true, categorySlug: true, categoryLabel: true, area: true, city: true, status: true });
 
-const propertyUpdateSchema = z
+export const propertyUpdateSchema = z
   .strictObject(propertyShape)
   .partial()
   .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });
@@ -179,7 +179,7 @@ type PropertyCollection = Awaited<ReturnType<typeof getDb>> extends never
   ? never
   : import("mongodb").Collection<Record<string, unknown>>;
 
-async function findPropertyDoc(collection: PropertyCollection, identifier: string) {
+export async function findPropertyDoc(collection: PropertyCollection, identifier: string) {
   const clauses: Record<string, unknown>[] = [{ slug: identifier }, { _id: identifier }];
   if (ObjectId.isValid(identifier)) clauses.push({ _id: new ObjectId(identifier) });
   return collection.findOne({ $or: clauses });
