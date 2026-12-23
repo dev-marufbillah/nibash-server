@@ -17,6 +17,8 @@ import { bookingsRouter } from "./routes/bookings.js";
 import { notificationsRouter } from "./routes/notifications.js";
 import { reviewsRouter } from "./routes/reviews.js";
 import { paymentsRouter, paymentsWebhookHandler } from "./routes/payments.js";
+import { analyticsRouter } from "./routes/analytics.js";
+import { assistantRouter } from "./routes/assistant.js";
 
 type HelmetFn = (
   options?: HelmetOptions,
@@ -76,6 +78,8 @@ app.use("/api/properties", propertiesRouter);
 app.use("/api/bookings", bookingsRouter);
 app.use("/api/notifications", notificationsRouter);
 app.use("/api/payments", paymentsRouter);
+app.use("/api/admin/analytics", analyticsRouter);
+app.use("/api/assistant", assistantRouter);
 app.use("/api/site-content", siteContentRouter);
 app.use("/api/requests", requestsRouter);
 app.use("/api/categories", categoriesRouter);
